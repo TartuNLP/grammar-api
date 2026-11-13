@@ -4,3 +4,4 @@ pydantic[dotenv]<2.0.0
 estnltk==1.7.4
 httpx==0.28.1
 python-Levenshtein==0.25.1
+tokenizers==0.23.3

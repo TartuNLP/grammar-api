@@ -1,23 +1,56 @@
 # Grammatical Error Correction API
 
-An API for using the grammatical error correction (GEC) service with Ollama backend.
+An API for Estonian grammatical error correction (GEC), error detection (GED) and error explanation (GEE) with a
+multi-task Apertus 1.5 8B model fine-tuned by TartuNLP, served by [vLLM](https://docs.vllm.ai/).
+
+### Model
+
+The API sends task prompts to a vLLM OpenAI-compatible server (`/v1/completions`). One model does all three tasks; the
+prompts (`app/prompts.py`) follow the model's training data, with the user turn `{instruction}\n\n{input}`:
+
+- correction of a sentence or a text segment (`Correct the orthographic, grammatical and other errors in this Estonian
+  sentence` / `text segment`)
+- grouping and classifying the corrections of a sentence, given a preliminary word diff (`/v2`)
+- a detailed and a simple explanation of each classified correction (`/v2`)
+
+Decoding is greedy. The prompts are tokenized by the API and sent as token ids, so that special token strings in user
+text (e.g. `<s>`) are not interpreted as special tokens; the API needs the model's `tokenizer.json`.
+
+vLLM and transformers do not support the multimodal Apertus 1.5 architecture, so the fine-tuned checkpoint is first
+exported as a text-only `ApertusForCausalLM` and optionally quantized to 4-bit weights for GPUs with less than ~20 GB,
+with the scripts of the [translation worker](https://github.com/TartuNLP/translation-worker/tree/apertus):
+
+```
+python scripts/export_apertus15_text.py CHECKPOINT_DIR models/apertus
+python scripts/quantize_autoround.py models/apertus models/apertus-w4a16 --calibration calib.jsonl
+```
 
 ### Setup
 
-The API can be deployed using Docker. It acts as a middleware between clients and Ollama-hosted GEC-related models:
-- Grammar correction service (GEC)
-- Grammar error detection service (GED)  
-- Grammar error explanation service (GEE)
+`docker-compose.yml` runs vLLM and the API with the model in `models/apertus`:
+
+```
+docker compose up
+```
+
+The vLLM server alone:
+
+```
+vllm serve models/apertus --served-model-name apertus --max-model-len 4096
+```
 
 The following environment variables can be configured:
 
-#### Ollama Configuration
-- `API_GEC_OLLAMA_URL` (optional) - URL for GEC Ollama server (`http://localhost:11434` by default)
-- `API_GEE_OLLAMA_URL` (optional) - URL for GEE Ollama server (`http://localhost:11435` by default)
-- `API_GED_OLLAMA_URL` (optional) - URL for GED Ollama server (`http://localhost:11436` by default)
-- `API_GEC_MODEL` (optional) - Model name for grammar correction (`gec` by default)
-- `API_GEE_MODEL` (optional) - Model name for error explanations (`gee` by default)
-- `API_GED_MODEL` (optional) - Model name for error detection/logging (`ged` by default)
+- `API_VLLM_URL` - URL of the vLLM server (`http://localhost:8001` by default)
+- `API_MODEL` - served model name (`apertus` by default)
+- `API_TOKENIZER_PATH` - the model directory or its `tokenizer.json` (`models/apertus` by default)
+- `API_PROMPT_TEMPLATE` (optional) - chat wrapping of the prompts with `{instruction}` and `{input}` placeholders (the
+  model's chat template with its default system prompt by default)
+- `API_CORRECTION_UNIT` (optional) - `sentence`: each sentence is corrected separately, in parallel (default);
+  `segment`: consecutive sentences up to `API_MAX_SEGMENT_TOKENS` (`1000`) are corrected together and the output is
+  aligned to the input sentences
+- `API_MAX_MODEL_LEN` (optional) - the context length of the vLLM server (`4096` by default)
+- `API_MAX_PARALLEL_REQUESTS` (optional) - parallel requests to the vLLM server per API request (`32` by default)
 - `API_MAX_INPUT_LENGTH` (optional) - Maximum request size in characters (`10000` by default)
 - `API_LANGUAGES` (optional) - A comma-separated list of supported languages using 2-letter language codes (`et` by default)
 
@@ -69,8 +102,8 @@ The following environment variables can be configured:
         {
           "original": "Original sentence",
           "corrected": "Corrected sentence",
-          "correction_log": "Detailed list of corrections",
-          "explanations": "Explanation for each correction"
+          "correction_log": "Parandused:\nkäändevorm: #3 #4 koolis -> kooli",
+          "explanations": "Selgitus 1. #3 #4 koolis -> kooli\n<detailed explanation>\n<simple explanation>\nVealiik: käändevorm"
         }
       ]
     }

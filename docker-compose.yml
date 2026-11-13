@@ -1,0 +1,44 @@
+# Grammar API with the Apertus model served by vLLM. The model directory (an exported, optionally quantized
+# Apertus checkpoint, see README) is mounted to both containers: vLLM loads the model, the API its tokenizer.
+services:
+  vllm:
+    image: vllm/vllm-openai:v0.33.0
+    command: >
+      --model /models/apertus
+      --served-model-name apertus
+      --max-model-len 4096
+      --gpu-memory-utilization 0.85
+      --max-num-seqs 64
+      --seed 0
+    volumes:
+      - ./models:/models:ro
+    ipc: host
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 300s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  api:
+    build: .
+    environment:
+      - API_VLLM_URL=http://vllm:8000
+      - API_MODEL=apertus
+      - API_TOKENIZER_PATH=/models/apertus
+    volumes:
+      - ./models:/models:ro
+    ports:
+      - "8000:8000"
+    depends_on:
+      vllm:
+        condition: service_healthy
+    restart: unless-stopped
