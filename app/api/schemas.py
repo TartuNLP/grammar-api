@@ -48,11 +48,45 @@ class GECRequest(BaseModel):
         return v
 
 
+class Explanation(BaseModel):
+    short: str = Field(..., description="Simple explanation of the change.")
+    long: str = Field(..., description="Detailed explanation of the change.")
+
+
+class Change(BaseModel):
+    id: int = Field(..., description="Number of the change in the sentence, starting from 1.", example=1)
+    token_start: int = Field(..., description="Index of the first changed token (word or punctuation mark, as "
+                                              "tokenized by EstNLTK) of the original sentence, starting from 0.",
+                             example=3)
+    token_end: int = Field(..., description="Index of the token after the changed tokens of the original sentence. "
+                                            "Equal to token_start if something is only added.", example=4)
+    char_start_original: int = Field(..., description="Start character index of the change in the original "
+                                                      "sentence.", example=15)
+    char_end_original: int = Field(..., description="End character index (exclusive) of the change in the original "
+                                                    "sentence. Equal to the start if something is only added.",
+                                   example=21)
+    char_start_corrected: int = Field(..., description="Start character index of the change in the corrected "
+                                                       "sentence.", example=15)
+    char_end_corrected: int = Field(..., description="End character index (exclusive) of the change in the corrected "
+                                                     "sentence. Equal to the start if something is only removed.",
+                                    example=20)
+    original_text: str = Field(..., description="Changed text of the original sentence, empty if something is "
+                                                "only added.", example="koolis")
+    corrected_text: str = Field(..., description="Text of the corrected sentence that replaces original_text, empty "
+                                                 "if something is only removed.", example="kooli")
+    error_type: str = Field(..., description="Error type: missing_word, extra_word, word_choice, case_error, "
+                                             "verb_form, spelling, capitalization, word_order, word_boundary, "
+                                             "missing_punctuation, extra_punctuation, wrong_punctuation, "
+                                             "replacement, missing, extra or other. A combined error has the types "
+                                             "of its parts joined by '+', e.g. 'case_error+spelling'.",
+                            example="case_error")
+    explanation: Explanation
+
+
 class CorrectionEntry(BaseModel):
     original: str = Field(..., description="Original sentence")
     corrected: str = Field(..., description="Corrected sentence")
-    correction_log: str = Field(..., description="Detailed correction log for the sentence")
-    explanations: str = Field(..., description="Explanation for the corrections in the sentence")
+    changes: List[Change] = Field(..., description="Changes in the sentence, in sentence order")
 
 
 class GECResult(BaseModel):

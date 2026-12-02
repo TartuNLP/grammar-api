@@ -2,6 +2,7 @@ import asyncio
 import difflib
 import logging
 import re
+from dataclasses import asdict
 from typing import Dict, List, Tuple
 
 from estnltk import Text
@@ -9,6 +10,7 @@ from estnltk import Text
 from app import prompts
 from app.config import api_settings
 from app.llm import ApertusClient
+from app.utils.changes import GED_ENTRY, GEDEntry, Location, SentenceAlignment, error_type, parse_entry
 from app.utils.ged_prelim_diff import build_differences
 from app.utils.position_finder import find_correction_spans
 from app.utils.sentence_aligner import vii_kokku_kirjandid
@@ -16,10 +18,11 @@ from app.utils.sentence_aligner import vii_kokku_kirjandid
 LOGGER = logging.getLogger(__name__)
 
 NO_CORRECTIONS = "Parandused puuduvad"
-GED_ENTRY = re.compile(r'^\s*([^:]+):\s*#(\d+)\s+#(\d+)\s+(.*?)\s*->\s*(.*?)\s*$')
 
 # (start, end, corrected text) of a sentence (or a group of sentences) of the input text
 Correction = Tuple[int, int, str]
+# a GED entry ('käändevorm: #3 #4 koolis -> kooli'), parsed, and its position in the sentences
+LocatedEntry = Tuple[str, GEDEntry, Location]
 
 
 class GrammarService:
@@ -126,50 +129,70 @@ class GrammarService:
         return {
             "original": original,
             "corrected": corrected,
-            "correction_log": NO_CORRECTIONS,
-            "explanations": NO_CORRECTIONS,
+            "changes": [],
         }
 
     async def _process_sentence(self, original: str, corrected: str) -> Dict:
-        """Classifies the corrections of a sentence and explains each of them."""
+        """Classifies the corrections of a sentence, finds their positions and explains each of them."""
         if original == corrected:
             return self._no_corrections(original, corrected)
 
         differences = self._preliminary_differences(original, corrected)
         correction_log = await self.llm.generate(*prompts.ged(original, corrected, "\n".join(differences)),
                                                  max_tokens=400)
-        entries = self.prepare_correction_log(correction_log)
+        alignment = SentenceAlignment(original, corrected)
+        located = self._locate(alignment, self.prepare_correction_log(correction_log))
         # if GED returned nothing usable, fall back to the preliminary differences
-        if not entries:
-            entries = self._normalize_and_deduplicate_ged_entries(differences)
-        if not entries:
+        if not located:
+            located = self._locate(alignment, self._normalize_and_deduplicate_ged_entries(differences))
+        if not located:
             return self._no_corrections(original, corrected)
 
+        entries = [entry for entry, _, _ in located]
         explanations = await asyncio.gather(*(self._explain(original, corrected, entries, i)
                                               for i in range(len(entries))))
         return {
             "original": original,
             "corrected": corrected,
-            "correction_log": "Parandused:\n" + "\n".join(entries),
-            "explanations": "\n\n".join(explanations),
+            "changes": [self._change(i + 1, original, corrected, parsed, location, *explanation)
+                        for i, ((_, parsed, location), explanation) in enumerate(zip(located, explanations))],
         }
 
-    async def _explain(self, original: str, corrected: str, entries: List[str], index: int) -> str:
-        """A detailed and a simple explanation of one correction, and its class."""
-        error_class, correction = self._split_entry(entries[index])
+    @staticmethod
+    def _locate(alignment: SentenceAlignment, entries: List[str]) -> List[LocatedEntry]:
+        """GED entries with their positions, in sentence order. Entries that cannot be placed are left out."""
+        located = []
+        for entry in entries:
+            parsed = parse_entry(entry)
+            location = alignment.locate(parsed) if parsed else None
+            if location is None:
+                LOGGER.warning(f"Correction could not be placed in the sentence: {entry!r}")
+                continue
+            located.append((entry, parsed, location))
+        return sorted(located, key=lambda item: (item[2].char_start_original, item[2].char_end_original,
+                                                 item[2].char_start_corrected))
+
+    @staticmethod
+    def _change(change_id: int, original: str, corrected: str, entry: GEDEntry, location: Location,
+                detailed: str, simple: str) -> Dict:
+        return {
+            "id": change_id,
+            **asdict(location),
+            "original_text": original[location.char_start_original:location.char_end_original],
+            "corrected_text": corrected[location.char_start_corrected:location.char_end_corrected],
+            "error_type": error_type(entry.error_class),
+            # if one of the explanations is empty, the other one is used for both
+            "explanation": {"short": simple or detailed, "long": detailed or simple},
+        }
+
+    async def _explain(self, original: str, corrected: str, entries: List[str], index: int) -> Tuple[str, str]:
+        """A detailed and a simple explanation of one correction."""
         all_corrections = [self._split_entry(entry)[1] for entry in entries]
         detailed, simple = await asyncio.gather(*(
             self.llm.generate(*prompts.gee(original, corrected, all_corrections, entries[index], detailed),
                               max_tokens=300)
             for detailed in (True, False)))
-
-        lines = [f"Selgitus {index + 1}. {correction}"]
-        lines += [explanation for explanation in (detailed, simple) if explanation]
-        if len(lines) == 1:
-            lines.append("Selgitus puudub.")
-        if error_class:
-            lines.append(f"Vealiik: {error_class}")
-        return "\n".join(lines)
+        return detailed, simple
 
     @staticmethod
     def _split_entry(entry: str) -> Tuple[str, str]:

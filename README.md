@@ -100,14 +100,43 @@ The following environment variables can be configured:
     {
       "corrections": [
         {
-          "original": "Original sentence",
-          "corrected": "Corrected sentence",
-          "correction_log": "Parandused:\nkäändevorm: #3 #4 koolis -> kooli",
-          "explanations": "Selgitus 1. #3 #4 koolis -> kooli\n<detailed explanation>\n<simple explanation>\nVealiik: käändevorm"
+          "original": "Ma lähen homme koolis.",
+          "corrected": "Ma lähen homme kooli.",
+          "changes": [
+            {
+              "id": 1,
+              "token_start": 3,
+              "token_end": 4,
+              "char_start_original": 15,
+              "char_end_original": 21,
+              "char_start_corrected": 15,
+              "char_end_corrected": 20,
+              "original_text": "koolis",
+              "corrected_text": "kooli",
+              "error_type": "case_error",
+              "explanation": {
+                "short": "<simple explanation>",
+                "long": "<detailed explanation>"
+              }
+            }
+          ]
         }
       ]
     }
     ```
+  - There is an entry for each sentence. `changes` are the corrections of the sentence in sentence order, numbered
+    from 1:
+    - `token_start`, `token_end` - the changed tokens of the
+      original sentence, counted from 0, the end excluded; equal if something is only added
+    - `char_start_original`, `char_end_original`, `char_start_corrected`, `char_end_corrected` - character ranges of
+      the change in the original and the corrected sentence, the end excluded; `original_text` and `corrected_text`
+      are the texts of these ranges. An empty range (something is only added or removed) is placed at the start of
+      the next token, or for punctuation at the end of the previous token.
+    - `error_type` - `missing_word`, `extra_word`, `word_choice`, `case_error`, `verb_form`, `spelling`,
+      `capitalization`, `word_order`, `word_boundary`, `missing_punctuation`, `extra_punctuation`,
+      `wrong_punctuation`, `replacement`, `missing`, `extra` or `other`; a combined error has the types of its parts
+      joined by `+`, e.g. `case_error+spelling`
+    - `explanation` - a simple and a detailed explanation of the change
 
 ### Build Configuration
 
