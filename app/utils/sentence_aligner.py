@@ -1,4 +1,5 @@
 from estnltk import Text
+import Levenshtein
 import numpy as np
 
 
@@ -19,56 +20,26 @@ def _get_sentences(text: str):
 
 
 def lev(xs, ys):
-    mem = np.full((len(xs) + 1, len(ys) + 1), -1)
-
-    def _lev(s1, s2):
-        i = len(s1)
-        j = len(s2)
-        if mem[i][j] != -1:
-            return mem[i][j]
-        if i == 0:
-            mem[i][j] = j
-            return mem[i][j]
-        if j == 0:
-            mem[i][j] = i
-            return mem[i][j]
-        else:
-            cost = 1
-            if s1[-1] == s2[-1]:
-                cost = 0
-            mem[i][j] = min(_lev(s1[:-1], s2) + 1, _lev(s1, s2[:-1]) + 1, _lev(s1[:-1], s2[:-1]) + cost)
-            return mem[i][j]
-
-    result = _lev(xs, ys)
-    return (result)
+    """
+    Kahe sõne Levenshteini kaugus (lisandus, eemaldus või asendus maksab 1).
+    """
+    if isinstance(xs, str) and isinstance(ys, str):
+        return Levenshtein.distance(xs, ys)
+    previous = list(range(len(ys) + 1))
+    for i, x in enumerate(xs, start=1):
+        current = [i]
+        for j, y in enumerate(ys, start=1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (x != y)))
+        previous = current
+    return previous[-1]
 
 
 def lause_kaugus(lause1, lause2):
-    # Saa ette kaks stringikujul lauset
-    # Tagasta nende omavaheline kaugus järgmise valemi järgi:
-    # sorteeritud sõnade kaugus + tähestiku järgi sorteeritud lause tähtede kaugus
-    # mõlemad lause pikkuse järgi normaliseeritud
-    kaugus = -1
-    l1 = sorted(lause1.split())
-    l2 = sorted(lause2.split())
-    norm_alus = len(l1)
-    if norm_alus == 0:
-        if len(l2) == 0:
-            # Mõlemad võrreldavad on tühisõned
-            return 0
-        norm_alus = len(l2)
-    kaugus = lev(l1, l2) / norm_alus
-
-    tähe_kaugus = lev("".join(sorted([a for a in lause1])), "".join(sorted([a for a in lause2])))
-    norm_alus = len(lause1)
-    if norm_alus == 0:
-        norm_alus = len(lause2)
-    kaugus += tähe_kaugus / norm_alus
-
-    # Aga proovime lihtsalt tähepõhise levensteiniga
-    kaugus = lev(lause1, lause2)
-
-    return kaugus
+    # Sisse kaks stringikujul lauset
+    # Tagasta nende tähepõhine Levenshteini kaugus.
+    if not lause1.split() and not lause2.split():
+        return 0
+    return lev(lause1, lause2)
 
 
 def lev_lause(xs, ys):
@@ -77,45 +48,31 @@ def lev_lause(xs, ys):
     # tagasta võimalikud asendused kujul (orig_lause, hüpo_lause, asenduse_liik)
     # - kus asenduse liik on U: kustutatud e. unnecessary, M: lisatud e. missing, R: asendatud e. replace
 
-    # Mälustruktuur - tabel, täidetud väärtustega -1
+    # Mälustruktuur - tabel [kaugus, kust_i, kust_j, asenduse_liik], täidetakse algusest peale
     mem = np.full((len(xs) + 1, len(ys) + 1, 4), -1.0)
-
-    # print(mem) #DEBUG
-    def _lev(s1, s2):
-        i = len(s1)
-        j = len(s2)
-        if mem[i][j][0] != -1:
-            # On juba välja arvutatud ja tabelis
-            return mem[i][j]
-        if i == 0:
-            # Võrdlus tühisõnega
-            # [kaugus, kust_i, kust_j, asenduse_liik]
-            mem[i][j] = [lause_kaugus("", " ".join(s2[:j])), 0, -j, 0]
-            return mem[i][j]
-        if j == 0:
-            # Võrdlus tühisõnega
-            mem[i][j] = [lause_kaugus(" ".join(s1[:i]), ""), -i, 0, 1]
-            return mem[i][j]
-        else:
-            # Asenduse maksumus
-            asendused = []
-            variandid = [(-1, 0), (0, -1), (-1, -1)]
-            muutused = ["U", "M", "R"]  # kustutatud e. unnecessary, lisatud e. missing, asendatud e. replace
-            # originaallause kustutatud
-            asendused.append(_lev(s1[:-1], s2)[0] + lause_kaugus(s1[i - 1], ""))
-            # uus lause hallutsineeritud
-            asendused.append(_lev(s1, s2[:-1])[0] + lause_kaugus("", s2[j - 1]))
-            # sama lause, aga muudetud
-            asendused.append(_lev(s1[:-1], s2[:-1])[0] + lause_kaugus(s1[i - 1], s2[j - 1]))
-            vastus = np.argmin(asendused)
-            if np.nan in asendused:
-                print("NAN sees", asendused)  # DEBUG
-            # mis väärtus, kust lahtrist
-            mem[i][j] = [asendused[vastus], variandid[vastus][0], variandid[vastus][1], vastus]
-
-            return mem[i][j]
-
-    result = _lev(xs, ys)
+    variandid = [(-1, 0), (0, -1), (-1, -1)]  # 0 (U): unnecessary, 1 (M): missing, 2 (R): replace
+    for i in range(len(xs) + 1):
+        for j in range(len(ys) + 1):
+            if i == 0:
+                # Võrdlus tühisõnega
+                mem[i][j] = [lause_kaugus("", " ".join(ys[:j])), 0, -j, 0]
+            elif j == 0:
+                # Võrdlus tühisõnega
+                mem[i][j] = [lause_kaugus(" ".join(xs[:i]), ""), -i, 0, 1]
+            else:
+                asendused = [
+                    # originaallause kustutatud
+                    mem[i - 1][j][0] + lause_kaugus(xs[i - 1], ""),
+                    # uus lause hallutsineeritud
+                    mem[i][j - 1][0] + lause_kaugus("", ys[j - 1]),
+                    # sama lause, aga muudetud
+                    mem[i - 1][j - 1][0] + lause_kaugus(xs[i - 1], ys[j - 1]),
+                ]
+                vastus = np.argmin(asendused)
+                if np.nan in asendused:
+                    print("NAN sees", asendused)  # DEBUG
+                # mis väärtus, kust lahtrist
+                mem[i][j] = [asendused[vastus], variandid[vastus][0], variandid[vastus][1], vastus]
 
     # print(mem) #DEBUG
     # print()
@@ -148,7 +105,6 @@ def lev_lause(xs, ys):
             backtracked[i][1] = ""
 
     return list(reversed(backtracked))
-    return (result)
 
 
 def laused_paralleeli_lev(kuldlaused, hypolaused):

@@ -22,10 +22,12 @@ DETAILED = "comprehensive and detailed"
 
 
 def gec_sentence(sentence: str) -> Prompt:
-    return GEC_SENTENCE, [(sentence, True)]
+    """In training, the sentence follows "Input sentence: " (INPUT_GECSNT_NOCTX of geninstr.py)."""
+    return GEC_SENTENCE, [("Input sentence: ", False), (sentence, True)]
 
 
 def gec_segment(text: str) -> Prompt:
+    """In training, the text segment is the whole input."""
     return GEC_SEGMENT, [(text, True)]
 
 

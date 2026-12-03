@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Header, HTTPException, status, Response
+from fastapi import APIRouter, Body, Header, HTTPException, status, Response
 
 from . import GECResult, GECResult_v2, GECRequest
 from app.services import grammar_service
@@ -15,7 +15,7 @@ def check_content_type(content_type: str):
 @gec_router.post('/', response_model=GECResult, description="Submit a GEC request and get correction spans.")
 async def grammar(body: GECRequest, response: Response, content_type: str = Header(..., include_in_schema=False)):
     check_content_type(content_type)
-    result = await grammar_service.process_request(body.text, body.language)
+    result = await grammar_service.process_request(body.text, body.language, body.correction_unit)
     response.headers['Content-Disposition'] = 'attachment; filename="api.json"'
     return result
 
@@ -36,11 +36,20 @@ V2_ERRORS = {
     503: {"description": "The grammar model is not available."},
 }
 
+# the request of the GECResult_v2 response example
+V2_REQUEST_EXAMPLES = {
+    "two_sentences": {
+        "summary": "A sentence with errors and a correct sentence",
+        "value": {"language": "et", "text": "Ta ütles et ta tuleb homme koolis. Kõik on korras."},
+    },
+}
+
 
 @gec_router.post('/v2', response_model=GECResult_v2, summary="Grammar correction with explanations",
                  description=V2_DESCRIPTION, responses=V2_ERRORS)
-async def grammar_v2(body: GECRequest, response: Response, content_type: str = Header(..., include_in_schema=False)):
+async def grammar_v2(response: Response, body: GECRequest = Body(..., openapi_examples=V2_REQUEST_EXAMPLES),
+                     content_type: str = Header(..., include_in_schema=False)):
     check_content_type(content_type)
-    result = await grammar_service.process_request_v2(body.text, body.language)
+    result = await grammar_service.process_request_v2(body.text, body.language, body.correction_unit)
     response.headers['Content-Disposition'] = 'attachment; filename="api.json"'
     return result

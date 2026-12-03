@@ -48,7 +48,7 @@ The following environment variables can be configured:
   model's chat template with its default system prompt by default)
 - `API_CORRECTION_UNIT` (optional) - `sentence`: each sentence is corrected separately, in parallel (default);
   `segment`: consecutive sentences up to `API_MAX_SEGMENT_TOKENS` (`1000`) are corrected together and the output is
-  aligned to the input sentences
+  aligned to the input sentences. A request can choose with `correction_unit`.
 - `API_MAX_MODEL_LEN` (optional) - the context length of the vLLM server (`4096` by default)
 - `API_MAX_PARALLEL_REQUESTS` (optional) - parallel requests to the vLLM server per API request (`32` by default)
 - `API_MAX_INPUT_LENGTH` (optional) - Maximum request size in characters (`10000` by default)
@@ -100,6 +100,10 @@ The following environment variables can be configured:
     - `text` (required) - the text to correct, up to 10000 characters (`API_MAX_INPUT_LENGTH`), may have several
       sentences
     - `language` (optional) - 2-letter language code, `et` by default and the only supported one (`API_LANGUAGES`)
+    - `correction_unit` (optional) - `sentence` to correct each sentence on its own, or `segment` to correct
+      consecutive sentences together (up to about 1000 tokens), after which the corrected text is aligned to the
+      input sentences; by default the server's `API_CORRECTION_UNIT`, which is `sentence`. With
+      `segment`, an entry may hold several sentences when the model has merged or split them.
   - Example:
     ```shell
     curl -X POST https://api.tartunlp.ai/grammar/v2 \

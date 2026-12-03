@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field, validator
 
@@ -40,6 +40,11 @@ class GECRequest(BaseModel):
                       description="Original text input. May contain multiple sentences.",
                       example="Aitähh!",
                       max_length=api_settings.max_input_length)
+    correction_unit: Optional[Literal["sentence", "segment"]] = Field(
+        None,
+        description="How the text is corrected. `sentence`: each sentence on its own. `segment`: consecutive "
+                    "sentences together, in text segments of up to about 1000 tokens, after which the corrected "
+                    "text is aligned to the input sentences. `sentence` by default.")
 
     @validator('language')
     def validate_language(cls, v):

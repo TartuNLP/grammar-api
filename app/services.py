@@ -3,7 +3,7 @@ import difflib
 import logging
 import re
 from dataclasses import asdict
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from estnltk import Text
 
@@ -24,6 +24,27 @@ NO_CORRECTIONS = "Parandused puuduvad"
 Correction = Tuple[int, int, str]
 # a parsed GED entry ('käändevorm: #3 #4 koolis -> kooli') and its position in the sentences
 LocatedEntry = Tuple[GEDEntry, Location]
+Span = Tuple[int, int]
+
+
+def _find_ignoring_whitespace(text: str, piece: str, pos: int) -> Optional[Span]:
+    """
+    Start and end of `piece` in `text` at `pos` (after whitespace), where the whitespace may differ: the
+    sentence aligner joins and strips sentences with single spaces.
+    """
+    i = pos
+    while i < len(text) and text[i].isspace():
+        i += 1
+    start = i
+    for char in piece:
+        if char.isspace():
+            continue
+        while i < len(text) and text[i].isspace():
+            i += 1
+        if i >= len(text) or text[i] != char:
+            return None
+        i += 1
+    return start, i
 
 
 class GrammarService:
@@ -54,55 +75,68 @@ class GrammarService:
         corrected = await self.llm.generate(*prompt, max_tokens=self._max_tokens(original))
         return corrected or original
 
-    async def _correct_segment(self, text: str, start: int, end: int) -> List[Correction]:
-        """Correct consecutive sentences at once and align the output to the input sentences."""
+    async def _correct_segment(self, text: str, spans: List[Span]) -> List[Correction]:
+        """
+        Correct consecutive sentences at once and align the output to the input sentences with the sentence aligner,
+        which is needed only here: in the sentence mode, each sentence is corrected on its own. The aligner may pair
+        several input sentences with their corrections as one entry.
+        """
+        start, end = spans[0][0], spans[-1][1]
         segment = text[start:end]
         corrected = await self._correct(prompts.gec_segment(segment), segment)
         if corrected == segment:
-            return [(start, end, segment)]
+            return [(sentence_start, sentence_end, text[sentence_start:sentence_end])
+                    for sentence_start, sentence_end in spans]
 
         pairs = vii_kokku_kirjandid(segment, corrected) or [(segment, corrected)]
         result, pos = [], 0
-        for original_sentence, corrected_sentence in pairs:
-            sentence_start = segment.find(original_sentence, pos)
-            if sentence_start == -1:
+        for i, (original_sentence, corrected_sentence) in enumerate(pairs):
+            found = _find_ignoring_whitespace(segment, original_sentence, pos)
+            if found is None:
+                # should not happen, but the rest of the segment is kept as one entry rather than left out
                 LOGGER.warning(f"Aligned sentence not found in the input: {original_sentence!r}")
-                continue
-            pos = sentence_start + len(original_sentence)
+                rest_start = _find_ignoring_whitespace(segment, "", pos)[0]
+                result.append((start + rest_start, end, " ".join(sentence for _, sentence in pairs[i:])))
+                return result
+            sentence_start, pos = found
             result.append((start + sentence_start, start + pos, corrected_sentence))
+        rest = segment[pos:].strip()
+        if rest:
+            LOGGER.warning(f"Input not covered by the aligned sentences: {rest!r}")
+            rest_start = _find_ignoring_whitespace(segment, "", pos)[0]
+            result.append((start + rest_start, start + rest_start + len(rest), rest))
         return result
 
-    def _segments(self, text: str, spans: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    def _segments(self, text: str, spans: List[Span]) -> List[List[Span]]:
         """Group consecutive sentences into segments of up to max_segment_tokens."""
-        segments, segment_start, segment_tokens = [], None, 0
+        segments, segment_tokens = [], 0
         for start, end in spans:
             tokens = self.llm.count_tokens(text[start:end])
-            if segment_start is not None and segment_tokens + tokens > api_settings.max_segment_tokens:
-                segments.append((segment_start, previous_end))
-                segment_start, segment_tokens = None, 0
-            if segment_start is None:
-                segment_start = start
-            segment_tokens += tokens
-            previous_end = end
-        if segment_start is not None:
-            segments.append((segment_start, previous_end))
+            if segments and segment_tokens + tokens <= api_settings.max_segment_tokens:
+                segments[-1].append((start, end))
+                segment_tokens += tokens
+            else:
+                segments.append([(start, end)])
+                segment_tokens = tokens
         return segments
 
-    async def correct_text(self, text: str) -> List[Correction]:
-        """Corrections of the input sentences, in input order."""
+    async def correct_text(self, text: str, correction_unit: Optional[str] = None) -> List[Correction]:
+        """
+        Corrections of the input sentences, in input order. The correction unit is 'sentence' or 'segment'.
+        """
         spans = self._sentence_spans(text)
-        if api_settings.correction_unit == "segment":
-            results = await asyncio.gather(*(self._correct_segment(text, start, end)
-                                             for start, end in self._segments(text, spans)))
+        if (correction_unit or api_settings.correction_unit) == "segment":
+            results = await asyncio.gather(*(self._correct_segment(text, segment)
+                                             for segment in self._segments(text, spans)))
             return [correction for segment in results for correction in segment]
 
         corrected = await asyncio.gather(*(self._correct(prompts.gec_sentence(text[start:end]), text[start:end])
                                            for start, end in spans))
         return [(start, end, sentence) for (start, end), sentence in zip(spans, corrected)]
 
-    async def process_request(self, text: str, language: str) -> Dict:
+    async def process_request(self, text: str, language: str, correction_unit: Optional[str] = None) -> Dict:
         corrections, corrected_text, pos = [], [], 0
-        for start, end, corrected in await self.correct_text(text):
+        for start, end, corrected in await self.correct_text(text, correction_unit):
             original = text[start:end]
             if corrected != original:
                 spans, _ = find_correction_spans(original, corrected, start)
@@ -118,8 +152,8 @@ class GrammarService:
 
     # Detection and explanation
 
-    async def process_request_v2(self, text: str, language: str) -> Dict:
-        corrections = await self.correct_text(text)
+    async def process_request_v2(self, text: str, language: str, correction_unit: Optional[str] = None) -> Dict:
+        corrections = await self.correct_text(text, correction_unit)
         if not corrections:
             return {"corrections": [self._no_corrections(text, text)]}
         return {"corrections": await asyncio.gather(*(self._process_sentence(text[start:end], corrected)
@@ -139,6 +173,9 @@ class GrammarService:
             return self._no_corrections(original, corrected)
 
         alignment = SentenceAlignment(original, corrected)
+        # only whitespace differs
+        if alignment.original.texts == alignment.corrected.texts:
+            return self._no_corrections(original, corrected)
         differences = self._preliminary_differences(original, corrected)
         correction_log = await self.llm.generate(*prompts.ged(alignment.original.tokenized(),
                                                               alignment.corrected.tokenized(), "\n".join(differences)),
