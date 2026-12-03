@@ -12,7 +12,9 @@ def check_content_type(content_type: str):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY)
 
 
-@gec_router.post('/', response_model=GECResult, description="Submit a GEC request and get correction spans.")
+@gec_router.post('/', response_model=GECResult, description="Submit a GEC request and get correction spans. The "
+                 "optional `correction_unit` of the request body chooses whether each sentence is corrected on its "
+                 "own (`sentence`, the default) or consecutive sentences together (`segment`).")
 async def grammar(body: GECRequest, response: Response, content_type: str = Header(..., include_in_schema=False)):
     check_content_type(content_type)
     result = await grammar_service.process_request(body.text, body.language, body.correction_unit)
@@ -24,6 +26,9 @@ V2_DESCRIPTION = """Corrects the text and explains each correction.
 The text is split into sentences. The response has an entry for each sentence, with the original and the corrected
 sentence and its `changes`: the positions of each correction in both sentences, its error type and short and long
 explanations in Estonian. A correct sentence has no changes.
+
+The optional `correction_unit` of the request body chooses how the text is corrected: each sentence on its own
+(`sentence`, default) or consecutive sentences together as text segments (`segment`). See the request body schema.
 
 The request must have the header `Content-Type: application/json`.
 """
@@ -40,7 +45,8 @@ V2_ERRORS = {
 V2_REQUEST_EXAMPLES = {
     "two_sentences": {
         "summary": "A sentence with errors and a correct sentence",
-        "value": {"language": "et", "text": "Ta ütles et ta tuleb homme koolis. Kõik on korras."},
+        "value": {"language": "et", "text": "Ta ütles et ta tuleb homme koolis. Kõik on korras.",
+                  "correction_unit": "sentence"},
     },
 }
 

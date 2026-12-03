@@ -62,9 +62,11 @@ The following environment variables can be configured:
     ```json
     {
       "language": "et",
-      "text": "Your text here"
+      "text": "Your text here",
+      "correction_unit": "sentence"
     }
     ```
+    The fields are the same as for `/v2` (see below).
   - Response format:
     ```json
     {
@@ -94,7 +96,8 @@ The following environment variables can be configured:
     ```json
     {
       "language": "et",
-      "text": "Ta ütles et ta tuleb homme koolis. Kõik on korras."
+      "text": "Ta ütles et ta tuleb homme koolis. Kõik on korras.",
+      "correction_unit": "sentence"
     }
     ```
     - `text` (required) - the text to correct, up to 10000 characters (`API_MAX_INPUT_LENGTH`), may have several
