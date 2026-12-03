@@ -84,9 +84,10 @@ class Change(BaseModel):
 
 
 class CorrectionEntry(BaseModel):
-    original: str = Field(..., description="Original sentence")
-    corrected: str = Field(..., description="Corrected sentence")
-    changes: List[Change] = Field(..., description="Changes in the sentence, in sentence order")
+    original: str = Field(..., description="Original sentence", example="Ta ütles et ta tuleb homme koolis.")
+    corrected: str = Field(..., description="Corrected sentence", example="Ta ütles, et ta tuleb homme kooli.")
+    changes: List[Change] = Field(..., description="Changes in the sentence, in sentence order. Empty if the "
+                                                   "sentence has no errors.")
 
 
 class GECResult(BaseModel):
@@ -98,7 +99,44 @@ class GECResult(BaseModel):
                                 example="Aitäh!")
 
 class GECResult_v2(BaseModel):
-    corrections: List[CorrectionEntry] = Field(..., description="List of sentence corrections")
+    corrections: List[CorrectionEntry] = Field(..., description="The sentences of the text, in text order")
+
+    class Config:
+        schema_extra = {"example": {"corrections": [
+            {
+                "original": "Ta ütles et ta tuleb homme koolis.",
+                "corrected": "Ta ütles, et ta tuleb homme kooli.",
+                "changes": [
+                    {
+                        "id": 1, "token_start": 2, "token_end": 2,
+                        "char_start_original": 8, "char_end_original": 8,
+                        "char_start_corrected": 8, "char_end_corrected": 9,
+                        "original_text": "", "corrected_text": ",", "error_type": "missing_punctuation",
+                        "explanation": {
+                            "short": "Sõna \"et\" ette käib eesti keeles peaaegu alati koma.",
+                            "long": "Lause koosneb pealausest („Ta ütles“) ja kõrvallausest („et ta tuleb homme "
+                                    "kooli“). Eesti keeles tuleb pealause ja kõrvallause üksteisest komaga eraldada. "
+                                    "Sidesõna „et“ alustab kõrvallauset, mistõttu käib selle ette koma.",
+                        },
+                    },
+                    {
+                        "id": 2, "token_start": 6, "token_end": 7,
+                        "char_start_original": 27, "char_end_original": 33,
+                        "char_start_corrected": 28, "char_end_corrected": 33,
+                        "original_text": "koolis", "corrected_text": "kooli", "error_type": "case_error",
+                        "explanation": {
+                            "short": "Sõna \"koolis\" vastab küsimusele \"kus?\". Kuna \"tulema\" tähendab "
+                                     "siin liikumist, peab vastama küsimusele \"kuhu?\" ja õige vorm on "
+                                     "\"kooli\".",
+                            "long": "Tegusõna \"tulema\" väljendab siin suunda ja vastab küsimusele \"kuhu?\". "
+                                    "Seetõttu peab ka kohamäärus olema sisseütlevas käändes ehk vormis \"kooli\" "
+                                    "(kuhu?), mitte seesütlevas käändes \"koolis\" (kus?).",
+                        },
+                    },
+                ],
+            },
+            {"original": "Kõik on korras.", "corrected": "Kõik on korras.", "changes": []},
+        ]}}
 
 class ExplanationResponse(BaseModel):
     original_text: str = Field(..., description="Original text")

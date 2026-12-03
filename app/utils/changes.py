@@ -17,6 +17,7 @@ LOGGER = logging.getLogger(__name__)
 
 GED_ENTRY = re.compile(r'^\s*([^:]+):\s*#(\d+)\s+#(\d+)\s+(.*?)\s*->\s*(.*?)\s*$')
 QUOTES = re.compile(r"['\"“”„‟‹›‘’«»]")
+EMPTY_SIDE = "''"
 
 # Error classes of the GED model (see ged_prelim_diff.veadloetavaks) -> error_type codes. Combined classes
 # ("käändevorm ja õigekiri") get the codes of their parts joined by "+" ("case_error+spelling").
@@ -84,6 +85,12 @@ class Location:
     char_end_corrected: int
 
 
+def format_entry(entry: GEDEntry, location: Location) -> str:
+    """The entry as GED writes it ('käändevorm: #3 #4 koolis -> kooli'), with the token range it was placed at."""
+    return (f"{entry.error_class}: #{location.token_start} #{location.token_end} "
+            f"{entry.original_text or EMPTY_SIDE} -> {entry.corrected_text or EMPTY_SIDE}")
+
+
 def _squash(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
@@ -103,6 +110,10 @@ class Words:
 
     def joined(self, start: int, end: int) -> str:
         return _squash("".join(self.texts[start:end]))
+
+    def tokenized(self) -> str:
+        """The tokens separated by single spaces ('Ta ütles , et ta tuleb homme kooli .')."""
+        return " ".join(" ".join(self.texts).split())
 
     def find(self, text: str, near: int) -> Optional[Tuple[int, int]]:
         """The token range whose text is `text` (ignoring whitespace) that starts nearest to token `near`."""
@@ -167,8 +178,11 @@ class SentenceAlignment:
     def locate(self, entry: GEDEntry) -> Optional[Location]:
         """
         The token range of the entry is checked against its original text, not relied solely on the GED model. If they
-        differ, the nearest occurrence of the text is used. Returns None if the entry cannot be placed.
+        differ, the nearest occurrence of the text is used. Returns None if the entry cannot be placed or changes
+        nothing.
         """
+        if not entry.original_text and not entry.corrected_text:
+            return None
         start, end = entry.token_start, entry.token_end
         valid = 0 <= start <= end <= len(self.original)
         if not valid or self.original.joined(start, end) != _squash(entry.original_text):

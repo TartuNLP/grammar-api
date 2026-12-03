@@ -10,7 +10,8 @@ from estnltk import Text
 from app import prompts
 from app.config import api_settings
 from app.llm import ApertusClient
-from app.utils.changes import GED_ENTRY, GEDEntry, Location, SentenceAlignment, error_type, parse_entry
+from app.utils.changes import (GED_ENTRY, GEDEntry, Location, SentenceAlignment, error_type, format_entry,
+                               parse_entry)
 from app.utils.ged_prelim_diff import build_differences
 from app.utils.position_finder import find_correction_spans
 from app.utils.sentence_aligner import vii_kokku_kirjandid
@@ -21,8 +22,8 @@ NO_CORRECTIONS = "Parandused puuduvad"
 
 # (start, end, corrected text) of a sentence (or a group of sentences) of the input text
 Correction = Tuple[int, int, str]
-# a GED entry ('käändevorm: #3 #4 koolis -> kooli'), parsed, and its position in the sentences
-LocatedEntry = Tuple[str, GEDEntry, Location]
+# a parsed GED entry ('käändevorm: #3 #4 koolis -> kooli') and its position in the sentences
+LocatedEntry = Tuple[GEDEntry, Location]
 
 
 class GrammarService:
@@ -137,10 +138,11 @@ class GrammarService:
         if original == corrected:
             return self._no_corrections(original, corrected)
 
-        differences = self._preliminary_differences(original, corrected)
-        correction_log = await self.llm.generate(*prompts.ged(original, corrected, "\n".join(differences)),
-                                                 max_tokens=400)
         alignment = SentenceAlignment(original, corrected)
+        differences = self._preliminary_differences(original, corrected)
+        correction_log = await self.llm.generate(*prompts.ged(alignment.original.tokenized(),
+                                                              alignment.corrected.tokenized(), "\n".join(differences)),
+                                                 max_tokens=400)
         located = self._locate(alignment, self.prepare_correction_log(correction_log))
         # if GED returned nothing usable, fall back to the preliminary differences
         if not located:
@@ -148,14 +150,15 @@ class GrammarService:
         if not located:
             return self._no_corrections(original, corrected)
 
-        entries = [entry for entry, _, _ in located]
+        # GEE gets the entries with the token ranges they were placed at, which may differ from the GED output
+        entries = [format_entry(entry, location) for entry, location in located]
         explanations = await asyncio.gather(*(self._explain(original, corrected, entries, i)
                                               for i in range(len(entries))))
         return {
             "original": original,
             "corrected": corrected,
             "changes": [self._change(i + 1, original, corrected, parsed, location, *explanation)
-                        for i, ((_, parsed, location), explanation) in enumerate(zip(located, explanations))],
+                        for i, ((parsed, location), explanation) in enumerate(zip(located, explanations))],
         }
 
     @staticmethod
@@ -166,11 +169,11 @@ class GrammarService:
             parsed = parse_entry(entry)
             location = alignment.locate(parsed) if parsed else None
             if location is None:
-                LOGGER.warning(f"Correction could not be placed in the sentence: {entry!r}")
+                LOGGER.warning(f"Correction left out, it cannot be placed or changes nothing: {entry!r}")
                 continue
-            located.append((entry, parsed, location))
-        return sorted(located, key=lambda item: (item[2].char_start_original, item[2].char_end_original,
-                                                 item[2].char_start_corrected))
+            located.append((parsed, location))
+        return sorted(located, key=lambda item: (item[1].char_start_original, item[1].char_end_original,
+                                                 item[1].char_start_corrected))
 
     @staticmethod
     def _change(change_id: int, original: str, corrected: str, entry: GEDEntry, location: Location,

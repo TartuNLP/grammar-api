@@ -87,46 +87,79 @@ The following environment variables can be configured:
     ```
 
 #### V2 Endpoint
-- `POST /v2` - Submit text for grammar correction with detailed explanations
+- `POST /v2` - Submit text for grammar correction with detailed explanations. In production:
+  `https://api.tartunlp.ai/grammar/v2`, interactive documentation at https://api.tartunlp.ai/grammar/docs.
+  - Headers: `Content-Type: application/json` (charset optional)
   - Request body:
     ```json
     {
-      "language": "lang_code",
-      "text": "Your text here"
+      "language": "et",
+      "text": "Ta ütles et ta tuleb homme koolis. Kõik on korras."
     }
     ```
-  - Response format:
+    - `text` (required) - the text to correct, up to 10000 characters (`API_MAX_INPUT_LENGTH`), may have several
+      sentences
+    - `language` (optional) - 2-letter language code, `et` by default and the only supported one (`API_LANGUAGES`)
+  - Example:
+    ```shell
+    curl -X POST https://api.tartunlp.ai/grammar/v2 \
+         -H 'Content-Type: application/json; charset=utf-8' \
+         -d '{"language": "et", "text": "Ta ütles et ta tuleb homme koolis. Kõik on korras."}'
+    ```
+  - Response:
     ```json
     {
       "corrections": [
         {
-          "original": "Ma lähen homme koolis.",
-          "corrected": "Ma lähen homme kooli.",
+          "original": "Ta ütles et ta tuleb homme koolis.",
+          "corrected": "Ta ütles, et ta tuleb homme kooli.",
           "changes": [
             {
               "id": 1,
-              "token_start": 3,
-              "token_end": 4,
-              "char_start_original": 15,
-              "char_end_original": 21,
-              "char_start_corrected": 15,
-              "char_end_corrected": 20,
+              "token_start": 2,
+              "token_end": 2,
+              "char_start_original": 8,
+              "char_end_original": 8,
+              "char_start_corrected": 8,
+              "char_end_corrected": 9,
+              "original_text": "",
+              "corrected_text": ",",
+              "error_type": "missing_punctuation",
+              "explanation": {
+                "short": "Sõna \"et\" ette käib eesti keeles peaaegu alati koma.",
+                "long": "Lause koosneb pealausest („Ta ütles“) ja kõrvallausest („et ta tuleb homme kooli“). ..."
+              }
+            },
+            {
+              "id": 2,
+              "token_start": 6,
+              "token_end": 7,
+              "char_start_original": 27,
+              "char_end_original": 33,
+              "char_start_corrected": 28,
+              "char_end_corrected": 33,
               "original_text": "koolis",
               "corrected_text": "kooli",
               "error_type": "case_error",
               "explanation": {
-                "short": "<simple explanation>",
-                "long": "<detailed explanation>"
+                "short": "Sõna \"koolis\" vastab küsimusele \"kus?\". Kuna \"tulema\" tähendab siin liikumist, ...",
+                "long": "Tegusõna \"tulema\" väljendab siin suunda ja vastab küsimusele \"kuhu?\". ..."
               }
             }
           ]
+        },
+        {
+          "original": "Kõik on korras.",
+          "corrected": "Kõik on korras.",
+          "changes": []
         }
       ]
     }
     ```
-  - There is an entry for each sentence. `changes` are the corrections of the sentence in sentence order, numbered
-    from 1:
-    - `token_start`, `token_end` - the changed tokens of the
+  - `corrections` has an entry for each sentence of the text, in text order, with the original and the corrected
+    sentence. Empty `changes` means a correct sentence. `changes` are the corrections of the sentence in
+    sentence order, numbered from 1:
+    - `token_start`, `token_end` - the changed tokens (words and punctuation marks, as tokenized by EstNLTK) of the
       original sentence, counted from 0, the end excluded; equal if something is only added
     - `char_start_original`, `char_end_original`, `char_start_corrected`, `char_end_corrected` - character ranges of
       the change in the original and the corrected sentence, the end excluded; `original_text` and `corrected_text`
@@ -136,7 +169,10 @@ The following environment variables can be configured:
       `capitalization`, `word_order`, `word_boundary`, `missing_punctuation`, `extra_punctuation`,
       `wrong_punctuation`, `replacement`, `missing`, `extra` or `other`; a combined error has the types of its parts
       joined by `+`, e.g. `case_error+spelling`
-    - `explanation` - a simple and a detailed explanation of the change
+    - `explanation` - a simple (`short`) and a detailed (`long`) explanation of the change
+  - Errors: 422 for an invalid request (a missing or too long `text`, an unsupported `language` or a wrong
+    `Content-Type`), 413 if a sentence is too long for the model, 502 for an error in the model and 503 if the model
+    is not available. The error responses have a `detail` field.
 
 ### Build Configuration
 

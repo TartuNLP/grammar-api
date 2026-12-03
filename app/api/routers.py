@@ -5,18 +5,42 @@ from app.services import grammar_service
 
 gec_router = APIRouter()
 
+
+def check_content_type(content_type: str):
+    """The request body must be JSON: application/json, with optional parameters such as '; charset=utf-8'."""
+    if content_type.split(";")[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY)
+
+
 @gec_router.post('/', response_model=GECResult, description="Submit a GEC request and get correction spans.")
 async def grammar(body: GECRequest, response: Response, content_type: str = Header(..., include_in_schema=False)):
-    if content_type != "application/json":
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY)
+    check_content_type(content_type)
     result = await grammar_service.process_request(body.text, body.language)
     response.headers['Content-Disposition'] = 'attachment; filename="api.json"'
     return result
 
-@gec_router.post('/v2', response_model=GECResult_v2, description="Submit a GEC request.")
+V2_DESCRIPTION = """Corrects the text and explains each correction.
+
+The text is split into sentences. The response has an entry for each sentence, with the original and the corrected
+sentence and its `changes`: the positions of each correction in both sentences, its error type and short and long
+explanations in Estonian. A correct sentence has no changes.
+
+The request must have the header `Content-Type: application/json`.
+"""
+
+V2_ERRORS = {
+    413: {"description": "A sentence is too long for the model."},
+    422: {"description": "Invalid request: a missing or too long `text`, an unsupported `language` or a "
+                         "`Content-Type` other than `application/json`."},
+    502: {"description": "Error in the grammar model."},
+    503: {"description": "The grammar model is not available."},
+}
+
+
+@gec_router.post('/v2', response_model=GECResult_v2, summary="Grammar correction with explanations",
+                 description=V2_DESCRIPTION, responses=V2_ERRORS)
 async def grammar_v2(body: GECRequest, response: Response, content_type: str = Header(..., include_in_schema=False)):
-    if content_type != "application/json":
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY)
+    check_content_type(content_type)
     result = await grammar_service.process_request_v2(body.text, body.language)
     response.headers['Content-Disposition'] = 'attachment; filename="api.json"'
     return result
